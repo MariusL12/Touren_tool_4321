@@ -1,0 +1,849 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tourenplaner</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{
+  --ink:#16212c; --muted:#5d6b79; --line:#d5dce3; --bg:#e9edf1; --panel:#ffffff;
+  --route:#0b63ce; --route-soft:#e3eefb; --pin:#d98a00; --pin-soft:#fdf1d8;
+  --ok:#17794a; --err:#b3261e; --start:#16212c;
+  --radius:6px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+[hidden]{display:none!important}
+.app{display:grid;grid-template-columns:minmax(380px,460px) 1fr;height:100vh}
+.panel{background:var(--panel);overflow-y:auto;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.panel-body{padding:0 18px 12px;flex:1}
+.panel h1{font-size:20px;margin:0;padding:16px 18px 12px;letter-spacing:-.01em}
+.panel h2{font-size:15px;margin:0 0 8px}
+section{padding:14px 0;border-top:1px solid var(--line)}
+label{display:block;font-weight:600;font-size:13px;margin-bottom:8px}
+label>input,label>select,label>textarea{display:block;width:100%;margin-top:4px;font-weight:400}
+input,select,textarea,button{font:inherit;color:inherit}
+input[type=text],input[type=password],input[type=number],input[type=time],select,textarea{
+  border:1px solid #aeb9c4;border-radius:var(--radius);padding:7px 9px;background:#fff}
+textarea{resize:vertical;min-height:84px}
+:focus-visible{outline:3px solid #7fb2f0;outline-offset:1px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{cursor:pointer;border:1px solid #aeb9c4;background:#fff;border-radius:var(--radius);padding:6px 10px}
+button:hover{background:#f2f5f8}
+button.primary{background:var(--route);border-color:var(--route);color:#fff;font-weight:600;padding:10px 14px;font-size:15px}
+button.primary:hover{background:#0953a8}
+button:disabled{opacity:.6;cursor:progress}
+button.link{border:0;background:none;color:var(--route);padding:2px 0;text-decoration:underline}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.hint{color:var(--muted);font-size:12.5px;margin:4px 0 0}
+details summary{cursor:pointer;font-weight:600}
+details[open] summary{margin-bottom:10px}
+
+/* Stopp-Liste */
+ol.stops{list-style:none;margin:0;padding:0}
+.stop{display:grid;grid-template-columns:18px 28px 1fr;gap:6px 8px;align-items:center;padding:8px 0;border-bottom:1px solid #edf0f3}
+.stop.dragover{background:var(--route-soft)}
+.grip{cursor:grab;color:#8d99a6;user-select:none;text-align:center}
+.num{width:26px;height:26px;border-radius:50%;background:var(--route);color:#fff;font-weight:700;font-size:12px;display:grid;place-items:center;font-variant-numeric:tabular-nums}
+.stop.locked .num{background:var(--pin)}
+.stop input.addr{width:100%;padding:5px 8px}
+.stop .meta{grid-column:3;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.stop .meta button{padding:2px 8px;font-size:12.5px}
+.stop .meta button[aria-pressed=true]{background:var(--pin-soft);border-color:var(--pin);font-weight:600}
+.chip{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid transparent}
+.chip.ok{color:var(--ok);background:#e5f4ec}
+.chip.err{color:var(--err);background:#fbe7e5}
+.chip.busy,.chip.new{color:var(--muted);background:#eef1f4}
+.empty{color:var(--muted);padding:10px 0}
+
+/* Aktionsleiste */
+.actionbar{position:sticky;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:12px 18px;box-shadow:0 -6px 12px rgba(22,33,44,.05)}
+.actionbar .row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.check{display:flex;align-items:center;gap:6px;font-weight:400;margin:0}
+#msg{margin-top:8px;font-size:13px}
+#msg.err{color:var(--err)}
+#msg.info{color:var(--muted)}
+
+/* Ergebnis */
+.sum{display:flex;gap:22px;flex-wrap:wrap;margin:4px 0 10px}
+.sum div{min-width:90px}
+.sum .big{font-size:26px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.sum .lbl{color:var(--muted);font-size:12.5px}
+table.legs{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+table.legs th{text-align:left;font-weight:600;color:var(--muted);padding:4px 6px;border-bottom:1px solid var(--line)}
+table.legs td{padding:5px 6px;border-bottom:1px solid #edf0f3;vertical-align:top}
+table.legs td.r,table.legs th.r{text-align:right}
+.stale{background:var(--pin-soft);border:1px solid var(--pin);border-radius:var(--radius);padding:8px 10px}
+.links a{display:inline-block;margin:4px 8px 0 0}
+
+/* Karte */
+#map{height:100vh;background:#dfe5ea}
+.pin{background:none;border:0}
+.pin span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--route);color:#fff;font-weight:700;font-size:12px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+.pin.lock span{background:var(--pin)}
+.pin.se span{background:var(--start);border-radius:6px}
+.foot{font-size:11.5px;color:var(--muted);padding:8px 18px 12px}
+
+@media (max-width:820px){
+  .app{grid-template-columns:1fr;grid-template-rows:auto 62vh;height:auto}
+  .panel{overflow:visible;border-right:0}
+  #map{height:62vh}
+  .actionbar{position:static}
+}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+/* kompaktere Darstellung */
+.app{grid-template-columns:var(--pw,min(540px,52vw)) 6px 1fr}
+.panel-body{padding:0 16px 8px}
+.panel h1{font-size:18px;padding:12px 16px 8px}
+.panel h2{font-size:14px;margin:0 0 6px}
+section{padding:10px 0}
+label{margin-bottom:6px;font-size:12.5px}
+input[type=text],input[type=password],input[type=number],input[type=time],select,textarea{padding:5px 8px}
+textarea{min-height:44px;margin:6px 0 0}
+details>summary{font-size:14px}
+.grid2{gap:8px}
+.grid3{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px}
+#split{background:var(--line);cursor:col-resize;touch-action:none}
+#split:hover,#split:focus-visible{background:#8fb6e8;outline:none}
+.stop{grid-template-columns:14px 26px 1fr auto;padding:5px 0;gap:6px}
+.stop .acts{display:flex;gap:4px;align-items:center}
+.stop .acts button{padding:2px 6px;min-width:26px;height:26px;line-height:1;display:inline-grid;place-items:center;font-size:13px}
+.stop .acts button[aria-pressed=true]{background:var(--pin-soft);border-color:var(--pin);font-weight:600}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:#aab4bf;margin-right:2px}
+.dot.ok{background:var(--ok)}
+.dot.err{background:var(--err)}
+.stop[data-state=err] input.addr{border-color:var(--err);background:#fdf3f2}
+#sumBar{font-weight:700;font-variant-numeric:tabular-nums;font-size:15px}
+.actionbar{padding:10px 16px}
+@media (max-width:820px){
+  .app{grid-template-columns:1fr}
+  #split{display:none}
+}
+.grid4{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:8px}
+@media (max-width:520px){.grid4{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <h1>Tourenplaner</h1>
+    <div class="panel-body">
+
+      <section style="border-top:0;padding-top:0">
+        <h2>Tour</h2>
+        <div class="grid2">
+          <label>Start
+            <input id="start" type="text" autocomplete="off">
+          </label>
+          <label>Ziel
+            <select id="endMode">
+              <option value="start">Zurück zum Start</option>
+              <option value="other">Andere Zieladresse</option>
+              <option value="open">Kein Ziel (offenes Ende)</option>
+            </select>
+          </label>
+        </div>
+        <label id="endWrap" hidden>Zieladresse
+          <input id="end" type="text" autocomplete="off">
+        </label>
+        <div class="btnrow" style="margin:-2px 0 6px"><button class="link" id="saveStart" type="button">Start als Standard speichern</button></div>
+        <div class="grid4">
+          <label>Fahrzeug
+            <select id="vehicle">
+              <option value="car">PKW / Transporter</option>
+              <option value="hgv">LKW</option>
+            </select>
+          </label>
+          <label>Max. Tempo
+            <select id="vmax">
+              <option value="">Automatisch</option>
+              <option value="80">80 km/h</option>
+              <option value="90">90 km/h</option>
+              <option value="100" selected>100 km/h</option>
+              <option value="110">110 km/h</option>
+              <option value="120">120 km/h</option>
+            </select>
+          </label>
+          <label>Abfahrt
+            <input id="dep" type="time" value="07:00">
+          </label>
+          <label>Standzeit (Min)
+            <input id="svc" type="number" min="0" step="1" value="0">
+          </label>
+        </div>
+        <div class="grid2" id="hgvBox" hidden>
+          <label>Fahrzeughöhe (m)
+            <input id="hgvH" type="number" min="0" step="0.1" placeholder="z. B. 3.8">
+          </label>
+          <label>Gesamtgewicht (t)
+            <input id="hgvW" type="number" min="0" step="0.5" placeholder="z. B. 7.5">
+          </label>
+        </div>
+        <p class="hint" style="margin:0">Max. Tempo begrenzt nur Abschnitte, auf denen sonst schneller gerechnet würde, z. B. auf der Autobahn.</p>
+        <p class="hint" id="hgvHint" hidden>Der LKW-Modus nutzt OpenRouteService und benötigt dort einen kostenlosen Key (unter Einstellungen).</p>
+      </section>
+
+      <section>
+        <details id="pasteBox" open>
+          <summary>Adressen aus Excel einfügen</summary>
+          <textarea id="paste" rows="2" placeholder="Excel-Zeilen kopieren und hier einfügen, jede Zeile wird ein Stopp"></textarea>
+          <div class="btnrow" style="align-items:flex-end">
+            <label style="margin:0;flex:1;min-width:150px">Spalten
+              <select id="cols">
+                <option value="all">Alle Spalten</option>
+                <option value="skip1">Erste Spalte überspringen (z. B. Name)</option>
+              </select>
+            </label>
+            <button id="btnClip" type="button">Zwischenablage</button>
+            <button id="btnAdd" type="button" class="primary" style="padding:6px 12px;font-size:14px">Stopps hinzufügen</button>
+          </div>
+        </details>
+      </section>
+
+      <section>
+        <h2>Stopps <span id="count" class="hint" style="font-weight:400"></span></h2>
+        <p class="hint" style="margin:0 0 4px">Der Pfeil mit Strich setzt einen Stopp an den Anfang und fixiert ihn. „Fix“ hält die Position, der Rest wird darum herum optimiert.</p>
+        <ol class="stops" id="list"></ol>
+        <div class="empty" id="empty">Noch keine Stopps. Füge oben Adressen ein.</div>
+        <div class="btnrow"><button id="btnClear" type="button">Liste leeren</button></div>
+      </section>
+
+      <section id="resultSec" hidden>
+        <h2>Ergebnis</h2>
+        <div id="result"></div>
+      </section>
+
+      <section>
+        <details>
+          <summary>Einstellungen</summary>
+          <label>Routing-Dienst
+            <select id="service">
+              <option value="osrm">OSRM (kostenlos, ohne Key, nur PKW)</option>
+              <option value="ors">OpenRouteService (Key nötig, auch LKW)</option>
+            </select>
+          </label>
+          <label>OpenRouteService-Key
+            <input id="orskey" type="password" autocomplete="off" placeholder="wird nur in diesem Browser gespeichert">
+          </label>
+          <label>Adresssuche in
+            <select id="country">
+              <option value="de">Deutschland</option>
+              <option value="de,nl,be,lu,fr,at,ch,dk,pl,cz">Deutschland und Nachbarländer</option>
+              <option value="">Ganz Europa und darüber hinaus</option>
+            </select>
+          </label>
+          <p class="hint">Die Adresssuche läuft über Nominatim (OpenStreetMap) mit höchstens einer Anfrage pro Sekunde. Gefundene Adressen werden im Browser zwischengespeichert, beim nächsten Mal geht es sofort.</p>
+        </details>
+      </section>
+    </div>
+
+    <div class="actionbar">
+      <div class="row">
+        <button id="btnCalc" class="primary" type="button">Route berechnen</button>
+        <div id="sumBar" aria-live="polite"></div>
+        <label class="check"><input type="checkbox" id="optimize" checked> Reihenfolge optimieren</label>
+      </div>
+      <div id="msg" role="status" aria-live="polite"></div>
+    </div>
+    <div class="foot">Karte © Esri, HERE, Garmin, OpenStreetMap-Mitwirkende. Routing: OSRM bzw. OpenRouteService.</div>
+  </aside>
+  <div id="split" role="separator" aria-orientation="vertical" aria-label="Breite von Liste und Karte ändern" tabindex="0"></div>
+  <div id="map" aria-label="Karte"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function(){
+'use strict';
+
+/* ---------- Hilfsfunktionen ---------- */
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+const fmtKm = m => (m/1000).toLocaleString('de-DE',{minimumFractionDigits:1,maximumFractionDigits:1}) + ' km';
+const fmtDur = s => { const m = Math.round(s/60), h = Math.floor(m/60); return h ? h + ' Std ' + String(m%60).padStart(2,'0') + ' Min' : m + ' Min'; };
+const fmtClock = min => { const d = Math.floor(min/1440); const m = ((Math.round(min)%1440)+1440)%1440; return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0') + (d>0 ? ' (+'+d+' Tag)' : ''); };
+const shorten = (s, n) => s.length > n ? s.slice(0, n-1) + '…' : s;
+
+const MAX_STOPS = 25;
+const DEFAULT_START = 'Moorweg 14, Bocholt, Deutschland';
+
+/* ---------- Zustand ---------- */
+const S = { stops: [], nextId: 1, startCoord: null, endCoord: null, route: null, ordered: false };
+
+/* ---------- Einstellungen speichern ---------- */
+const PERSIST = ['vehicle','vmax','dep','svc','hgvH','hgvW','service','orskey','country','cols','endMode','end'];
+PERSIST.forEach(id => {
+  const el = $(id), v = store.get('tp_' + id, null);
+  if (v !== null) el.value = v;
+  el.addEventListener('change', () => { store.set('tp_' + id, el.value); });
+});
+$('optimize').checked = store.get('tp_optimize', true);
+$('optimize').addEventListener('change', () => store.set('tp_optimize', $('optimize').checked));
+$('start').value = store.get('tp_defaultStart', DEFAULT_START);
+$('saveStart').addEventListener('click', () => {
+  store.set('tp_defaultStart', $('start').value.trim() || DEFAULT_START);
+  info('Start als Standard gespeichert.');
+});
+function syncVisibility(){
+  $('endWrap').hidden = $('endMode').value !== 'other';
+  const hgv = $('vehicle').value === 'hgv';
+  $('hgvBox').hidden = !hgv;
+  $('hgvHint').hidden = !hgv;
+}
+['endMode','vehicle'].forEach(id => $(id).addEventListener('change', () => { syncVisibility(); invalidate(); }));
+$('start').addEventListener('change', () => { S.startCoord = null; invalidate(); });
+$('end').addEventListener('change', () => { S.endCoord = null; invalidate(); });
+syncVisibility();
+
+/* ---------- Meldungen ---------- */
+function info(t){ const m = $('msg'); m.className = 'info'; m.textContent = t; }
+function err(t){ const m = $('msg'); m.className = 'err'; m.textContent = t; }
+function clearMsg(){ const m = $('msg'); m.className = ''; m.textContent = ''; }
+
+/* ---------- Karte ---------- */
+const map = L.map('map').setView([51.5, 10.0], 6);
+const baseStreet = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Karte © Esri, HERE, Garmin, OpenStreetMap-Mitwirkende' }).addTo(map);
+const baseTopo = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Karte © Esri, HERE, Garmin, OpenStreetMap-Mitwirkende' });
+const baseOsm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap-Mitwirkende' });
+L.control.layers({ 'Straßenkarte (Esri)': baseStreet, 'Topografisch (Esri)': baseTopo, 'OpenStreetMap (nur wenn die Datei auf einem Webserver liegt)': baseOsm }, null, { position: 'topright' }).addTo(map);
+const layer = L.layerGroup().addTo(map);
+function pinIcon(label, cls){ return L.divIcon({ className: 'pin ' + (cls||''), html: '<span>' + esc(label) + '</span>', iconSize: [28,28], iconAnchor: [14,14] }); }
+function drawMap(fit){
+  map.invalidateSize();
+  layer.clearLayers();
+  const pts = [];
+  if (S.startCoord){
+    L.marker([S.startCoord.lat, S.startCoord.lon], { icon: pinIcon('S','se'), title: 'Start' }).addTo(layer).bindPopup('<b>Start</b><br>' + esc($('start').value));
+    pts.push([S.startCoord.lat, S.startCoord.lon]);
+  }
+  if (S.route){
+    const ll = S.route.coords.map(c => [c[1], c[0]]);
+    L.polyline(ll, { color:'#ffffff', weight:9, opacity:.9 }).addTo(layer);
+    L.polyline(ll, { color:'#0b63ce', weight:5, opacity:.95 }).addTo(layer);
+  }
+  S.stops.forEach((s, i) => {
+    if (s.status !== 'ok') return;
+    L.marker([s.lat, s.lon], { icon: pinIcon(String(i+1), s.locked ? 'lock' : ''), title: s.text })
+      .addTo(layer).bindPopup('<b>' + (i+1) + '.</b> ' + esc(s.text));
+    pts.push([s.lat, s.lon]);
+  });
+  const sameEnd = S.endCoord && S.startCoord && S.endCoord.lat === S.startCoord.lat && S.endCoord.lon === S.startCoord.lon;
+  if (S.endCoord && !sameEnd){
+    L.marker([S.endCoord.lat, S.endCoord.lon], { icon: pinIcon('Z','se'), title: 'Ziel' }).addTo(layer).bindPopup('<b>Ziel</b>');
+    pts.push([S.endCoord.lat, S.endCoord.lon]);
+  }
+  if (fit && pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.15));
+}
+
+/* ---------- Geocoding ---------- */
+const geoCache = store.get('tp_geo', {});
+let lastGeoCall = 0;
+async function geocode(q){
+  const country = $('country').value;
+  const key = country + '|' + q.toLowerCase().trim();
+  if (geoCache[key]) return geoCache[key];
+  const wait = Math.max(0, lastGeoCall + 1100 - Date.now());
+  if (wait) await sleep(wait);
+  lastGeoCall = Date.now();
+  let res = null;
+  try{ res = await geocodeNominatim(q, country); }
+  catch(e){ res = await geocodePhoton(q, country); }
+  if (!res){ try{ res = await geocodePhoton(q, country); }catch(e){} }
+  if (!res) return null;
+  geoCache[key] = res; store.set('tp_geo', geoCache);
+  return res;
+}
+async function geocodeNominatim(q, country){
+  const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=de'
+    + (country ? '&countrycodes=' + encodeURIComponent(country) : '') + '&q=' + encodeURIComponent(q);
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('Nominatim HTTP ' + r.status);
+  const j = await r.json();
+  if (!j.length) return null;
+  return { lat: +j[0].lat, lon: +j[0].lon, label: j[0].display_name };
+}
+async function geocodePhoton(q, country){
+  const url = 'https://photon.komoot.io/api/?limit=5&lang=de&lat=51.84&lon=6.61&q=' + encodeURIComponent(q);
+  let r;
+  try{ r = await fetch(url); }catch(e){ throw new Error('Adresssuche nicht erreichbar. Bitte Internetverbindung prüfen.'); }
+  if (!r.ok) throw new Error('Adresssuche nicht erreichbar (HTTP ' + r.status + ').');
+  const j = await r.json();
+  const allowed = country ? country.toUpperCase().split(',') : null;
+  const hit = (j.features || []).find(f => !allowed || allowed.includes((f.properties.countrycode || '').toUpperCase()));
+  if (!hit) return null;
+  const p = hit.properties;
+  const label = [p.name, p.street && (p.street + (p.housenumber ? ' ' + p.housenumber : '')), p.postcode, p.city, p.country].filter(Boolean).join(', ');
+  return { lat: hit.geometry.coordinates[1], lon: hit.geometry.coordinates[0], label };
+}
+async function geocodeOrThrow(q, what){
+  if (!q || !q.trim()) throw new Error(what + ': keine Adresse eingetragen.');
+  const g = await geocode(q.trim());
+  if (!g) throw new Error(what + ': Adresse „' + q + '“ wurde nicht gefunden.');
+  return g;
+}
+let geoRunning = false;
+async function geocodeAll(){
+  if (geoRunning) return;
+  geoRunning = true;
+  try{
+    for(;;){
+      const s = S.stops.find(x => x.status === 'new');
+      if (!s) break;
+      s.status = 'busy'; updateChip(s);
+      try{
+        const g = await geocode(s.text);
+        if (g){ s.lat = g.lat; s.lon = g.lon; s.label = g.label; s.status = 'ok'; }
+        else { s.status = 'err'; s.label = 'Adresse nicht gefunden – bitte ändern.'; }
+      }catch(e){ s.status = 'err'; s.label = e.message; }
+      updateChip(s);
+      drawMap(S.stops.filter(x => x.status === 'ok').length <= 1);
+    }
+  } finally { geoRunning = false; }
+  const total = S.stops.length, ok = S.stops.filter(x => x.status === 'ok').length;
+  if (total && !$('btnCalc').disabled) {
+    if (ok === total) info(ok + ' Adressen gefunden.');
+    else err((total - ok) + ' Adresse(n) nicht gefunden. Bitte in der Liste korrigieren.');
+  }
+  drawMap(true);
+}
+
+/* ---------- Import aus Excel ---------- */
+function parsePaste(text, skipFirst){
+  return text.split(/\r?\n/).map(line => {
+    let cells = line.split('\t').map(c => c.trim().replace(/^"+|"+$/g, '').trim());
+    if (skipFirst && cells.length > 1) cells = cells.slice(1);
+    cells = cells.filter(Boolean);
+    let out = '';
+    cells.forEach((c, i) => {
+      if (i === 0) out = c;
+      else out += (/^\d{5}$/.test(cells[i-1]) ? ' ' : ', ') + c;
+    });
+    return out;
+  }).filter(l => l.length > 2);
+}
+function addStops(lines){
+  const room = MAX_STOPS - S.stops.length;
+  if (lines.length > room){
+    err('Maximal ' + MAX_STOPS + ' Stopps möglich. ' + (lines.length - room) + ' Zeile(n) wurden nicht übernommen.');
+    lines = lines.slice(0, Math.max(room, 0));
+  }
+  lines.forEach(t => S.stops.push({ id: S.nextId++, text: t, status: 'new', locked: false }));
+  invalidate(); renderList();
+  info(lines.length + ' Zeile(n) übernommen, insgesamt ' + S.stops.length + ' Stopps. Adressen werden gesucht …');
+  geocodeAll();
+}
+$('btnAdd').addEventListener('click', () => {
+  const lines = parsePaste($('paste').value, $('cols').value === 'skip1');
+  if (!lines.length){ err('Keine Adressen zum Hinzufügen gefunden.'); return; }
+  clearMsg(); addStops(lines); $('paste').value = ''; $('pasteBox').open = false;
+});
+$('btnClip').addEventListener('click', async () => {
+  try{
+    const t = await navigator.clipboard.readText();
+    $('paste').value = t; info('Zwischenablage eingefügt. Mit „Stopps hinzufügen“ übernehmen.');
+  }catch(e){
+    err('Zugriff auf die Zwischenablage nicht erlaubt. Bitte direkt in das Feld einfügen (Strg+V).');
+  }
+});
+$('btnClear').addEventListener('click', () => { S.stops = []; S.route = null; invalidate(); renderList(); drawMap(false); clearMsg(); });
+
+/* ---------- Liste ---------- */
+const ICON_TOP = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 2.5h10M8 14V5.5M4.5 9L8 5.5 11.5 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function updateChip(s){
+  const el = document.querySelector('[data-chip="' + s.id + '"]');
+  if (!el) return;
+  const t = { new:'wartet', busy:'sucht …', ok:'gefunden', err:'nicht gefunden' }[s.status];
+  el.className = 'dot ' + s.status; el.title = t + (s.label ? ': ' + s.label : ''); el.setAttribute('aria-label', t);
+  const li = el.closest('li'); if (li) li.dataset.state = s.status;
+}
+function renderList(){
+  const ol = $('list'); ol.innerHTML = '';
+  $('empty').hidden = S.stops.length > 0;
+  $('count').textContent = S.stops.length ? '(' + S.stops.length + ')' : '';
+  S.stops.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.className = 'stop' + (s.locked ? ' locked' : '');
+    li.dataset.id = s.id;
+    li.innerHTML =
+      '<span class="grip" draggable="true" title="Ziehen zum Verschieben">⋮⋮</span>' +
+      '<span class="num">' + (i+1) + '</span>' +
+      '<input class="addr" type="text" aria-label="Adresse Stopp ' + (i+1) + '">' +
+      '<div class="acts">' +
+        '<span class="dot" data-chip="' + s.id + '" role="img"></span>' +
+        '<button type="button" data-act="top" title="An den Anfang setzen und fixieren" aria-label="An den Anfang setzen und fixieren">' + ICON_TOP + '</button>' +
+        '<button type="button" data-act="up" title="Nach oben" aria-label="Nach oben">↑</button>' +
+        '<button type="button" data-act="down" title="Nach unten" aria-label="Nach unten">↓</button>' +
+        '<button type="button" data-act="lock" aria-pressed="' + s.locked + '" title="Position fixieren">Fix</button>' +
+        '<button type="button" data-act="del" title="Entfernen" aria-label="Stopp entfernen">✕</button>' +
+      '</div>';
+    li.querySelector('input').value = s.text;
+    ol.appendChild(li);
+    updateChip(s);
+  });
+}
+$('list').addEventListener('change', e => {
+  if (!e.target.classList.contains('addr')) return;
+  const s = S.stops.find(x => x.id == e.target.closest('li').dataset.id);
+  s.text = e.target.value.trim(); s.status = 'new'; s.label = '';
+  invalidate(); updateChip(s); geocodeAll();
+});
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const id = +b.closest('li').dataset.id;
+  const i = S.stops.findIndex(x => x.id === id);
+  const act = b.dataset.act;
+  if (act === 'del') S.stops.splice(i, 1);
+  else if (act === 'lock') S.stops[i].locked = !S.stops[i].locked;
+  else if (act === 'top'){ const [s] = S.stops.splice(i, 1); s.locked = true; S.stops.unshift(s); }
+  else if (act === 'up' && i > 0) [S.stops[i-1], S.stops[i]] = [S.stops[i], S.stops[i-1]];
+  else if (act === 'down' && i < S.stops.length - 1) [S.stops[i+1], S.stops[i]] = [S.stops[i], S.stops[i+1]];
+  invalidate(); renderList(); drawMap(false);
+});
+let dragId = null;
+$('list').addEventListener('dragstart', e => {
+  const g = e.target.closest('.grip'); if (!g) return;
+  dragId = +g.closest('li').dataset.id;
+  e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragId));
+});
+$('list').addEventListener('dragover', e => {
+  if (dragId === null) return; e.preventDefault();
+  const li = e.target.closest('li'); document.querySelectorAll('.stop.dragover').forEach(x => x.classList.remove('dragover'));
+  if (li) li.classList.add('dragover');
+});
+$('list').addEventListener('drop', e => {
+  e.preventDefault();
+  const li = e.target.closest('li'); document.querySelectorAll('.stop.dragover').forEach(x => x.classList.remove('dragover'));
+  if (!li || dragId === null) { dragId = null; return; }
+  const from = S.stops.findIndex(x => x.id === dragId), to = S.stops.findIndex(x => x.id == li.dataset.id);
+  dragId = null;
+  if (from < 0 || to < 0 || from === to) return;
+  const [s] = S.stops.splice(from, 1); S.stops.splice(to, 0, s);
+  invalidate(); renderList(); drawMap(false);
+});
+$('list').addEventListener('dragend', () => { dragId = null; document.querySelectorAll('.stop.dragover').forEach(x => x.classList.remove('dragover')); });
+
+/* ---------- Ergebnis ungültig machen ---------- */
+function invalidate(){
+  if (!S.route) return;
+  S.route = null;
+  $('sumBar').textContent = '';
+  $('resultSec').hidden = false;
+  $('result').innerHTML = '<div class="stale">Die Liste wurde geändert. Mit „Route berechnen“ wird die Strecke neu berechnet.</div>';
+  drawMap(false);
+}
+
+/* ---------- Routing-Dienste ---------- */
+async function httpJson(url, opt, what){
+  let r;
+  try{ r = await fetch(url, opt); }
+  catch(e){ throw new Error(what + ' ist nicht erreichbar. Bitte Internetverbindung prüfen.'); }
+  let j = null; try{ j = await r.json(); }catch(e){}
+  if (!r.ok){
+    let detail = '';
+    if (j){ detail = (j.error && (j.error.message || j.error)) || j.message || ''; if (typeof detail !== 'string') detail = JSON.stringify(detail); }
+    if (r.status === 401 || r.status === 403) throw new Error(what + ': Key ungültig oder Zugriff verweigert. ' + detail);
+    if (r.status === 429) throw new Error(what + ': Tageslimit oder Anfragelimit erreicht. Bitte später erneut versuchen.');
+    throw new Error(what + ' meldet einen Fehler (HTTP ' + r.status + '). ' + detail);
+  }
+  return j;
+}
+function cleanMatrix(m){ return m.map(row => row.map(v => (v === null || v === undefined) ? 1e7 : v)); }
+
+/* ---------- Höchstgeschwindigkeit ---------- */
+const vmaxMs = () => { const v = parseFloat($('vmax').value); return v > 0 ? v / 3.6 : 0; };
+function capMatrix(M){
+  const c = vmaxMs(); if (!c) return M;
+  for (let i = 0; i < M.dur.length; i++) for (let j = 0; j < M.dur.length; j++){
+    if (i !== j && M.dur[i][j] > 0 && M.dist[i][j] / M.dur[i][j] > c) M.dur[i][j] = M.dist[i][j] / c;
+  }
+  return M;
+}
+
+function currentProvider(){
+  const hgv = $('vehicle').value === 'hgv';
+  const key = $('orskey').value.trim();
+  if (hgv || $('service').value === 'ors'){
+    if (!key) throw new Error(hgv ? 'Für den LKW-Modus wird ein OpenRouteService-Key benötigt (Einstellungen).' : 'Bitte OpenRouteService-Key eintragen oder OSRM wählen.');
+    return { type: 'ors', key, profile: hgv ? 'driving-hgv' : 'driving-car', hgv };
+  }
+  return { type: 'osrm' };
+}
+async function getMatrix(pts, prov){
+  if (prov.type === 'osrm'){
+    const c = pts.map(p => p.lon + ',' + p.lat).join(';');
+    const j = await httpJson('https://router.project-osrm.org/table/v1/driving/' + c + '?annotations=duration,distance', null, 'OSRM');
+    if (j.code !== 'Ok') throw new Error('OSRM: ' + (j.message || j.code));
+    return capMatrix({ dur: cleanMatrix(j.durations), dist: cleanMatrix(j.distances) });
+  }
+  const j = await httpJson('https://api.openrouteservice.org/v2/matrix/' + prov.profile, {
+    method: 'POST',
+    headers: { 'Authorization': prov.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ locations: pts.map(p => [p.lon, p.lat]), metrics: ['duration','distance'], units: 'm' })
+  }, 'OpenRouteService');
+  return capMatrix({ dur: cleanMatrix(j.durations), dist: cleanMatrix(j.distances) });
+}
+async function getRoute(pts, prov){
+  if (prov.type === 'osrm'){
+    const c = pts.map(p => p.lon + ',' + p.lat).join(';');
+    const j = await httpJson('https://router.project-osrm.org/route/v1/driving/' + c + '?overview=full&geometries=geojson&steps=false&annotations=true', null, 'OSRM');
+    if (j.code !== 'Ok' || !j.routes.length) throw new Error('OSRM: ' + (j.message || j.code));
+    const r = j.routes[0];
+    const cap = vmaxMs();
+    return { coords: r.geometry.coordinates, legs: r.legs.map(l => {
+      let dur = l.duration; const a = l.annotation;
+      if (cap && a && a.distance && a.duration){
+        let oldSum = 0, newSum = 0;
+        for (let k = 0; k < a.distance.length; k++){
+          const d = a.distance[k], t = a.duration[k];
+          oldSum += t; newSum += (t > 0 && d / t > cap) ? d / cap : t;
+        }
+        dur = l.duration - oldSum + newSum;
+      }
+      return { dist: l.distance, dur };
+    }) };
+  }
+  const body = { coordinates: pts.map(p => [p.lon, p.lat]), instructions: false, radiuses: pts.map(() => -1) };
+  if (prov.hgv){
+    const h = parseFloat($('hgvH').value), w = parseFloat($('hgvW').value), res = {};
+    if (h > 0) res.height = h;
+    if (w > 0) res.weight = w;
+    if (Object.keys(res).length) body.options = { profile_params: { restrictions: res } };
+  }
+  const vk = parseFloat($('vmax').value);
+  if (vk > 0){ body.options = body.options || {}; body.options.maximum_speed = vk; }
+  const j = await httpJson('https://api.openrouteservice.org/v2/directions/' + prov.profile + '/geojson', {
+    method: 'POST',
+    headers: { 'Authorization': prov.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }, 'OpenRouteService');
+  const f = j.features[0];
+  return { coords: f.geometry.coordinates, legs: f.properties.segments.map(s => ({ dist: s.distance, dur: s.duration })) };
+}
+
+/* ---------- Optimierung ---------- */
+// dur: Matrix; Index 0 = Start, 1..n = Stopps (in aktueller Listenreihenfolge), n+1 = Ziel (falls vorhanden)
+function optimizeOrder(dur, n, hasEnd, locked){
+  const cost = seq => {
+    let c = dur[0][seq[0]];
+    for (let i = 0; i < seq.length - 1; i++) c += dur[seq[i]][seq[i+1]];
+    if (hasEnd) c += dur[seq[seq.length-1]][n+1];
+    return c;
+  };
+  const free = [];
+  for (let i = 1; i <= n; i++) { let isLocked = false; locked.forEach(v => { if (v === i) isLocked = true; }); if (!isLocked) free.push(i); }
+  const build = f => {
+    const seq = new Array(n).fill(0), used = new Array(n).fill(false);
+    locked.forEach((s, p) => { seq[p] = s; used[p] = true; });
+    let k = 0;
+    for (let p = 0; p < n; p++) if (!used[p]) seq[p] = f[k++];
+    return seq;
+  };
+  if (free.length <= 1) return build(free);
+
+  const local = f => {
+    let best = cost(build(f)), improved = true;
+    while (improved){
+      improved = false;
+      for (let i = 0; i < f.length - 1; i++) for (let j = i + 1; j < f.length; j++){
+        [f[i], f[j]] = [f[j], f[i]];
+        const c = cost(build(f));
+        if (c < best - 1e-9){ best = c; improved = true; } else [f[i], f[j]] = [f[j], f[i]];
+      }
+      for (let i = 0; i < f.length - 1; i++) for (let j = i + 1; j < f.length; j++){
+        const seg = f.slice(i, j + 1).reverse();
+        const old = f.slice(i, j + 1);
+        for (let k = 0; k < seg.length; k++) f[i+k] = seg[k];
+        const c = cost(build(f));
+        if (c < best - 1e-9){ best = c; improved = true; } else for (let k = 0; k < old.length; k++) f[i+k] = old[k];
+      }
+      for (let i = 0; i < f.length; i++) for (let j = 0; j < f.length; j++){
+        if (i === j) continue;
+        const x = f.splice(i, 1)[0]; f.splice(j, 0, x);
+        const c = cost(build(f));
+        if (c < best - 1e-9){ best = c; improved = true; } else { f.splice(j, 1); f.splice(i, 0, x); }
+      }
+    }
+    return best;
+  };
+
+  // Startlösung: nächster Nachbar (unter Beachtung der fixierten Stopps)
+  const nn = []; const rem = new Set(free); let prev = 0;
+  for (let p = 0; p < n; p++){
+    if (locked.has(p)){ prev = locked.get(p); continue; }
+    let bestX = -1, bestD = Infinity;
+    rem.forEach(x => { if (dur[prev][x] < bestD){ bestD = dur[prev][x]; bestX = x; } });
+    nn.push(bestX); rem.delete(bestX); prev = bestX;
+  }
+  let bestF = nn.slice(), bestC = local(bestF);
+  const restarts = free.length > 12 ? 40 : 25;
+  for (let r = 0; r < restarts; r++){
+    const f = free.slice();
+    for (let i = f.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [f[i], f[j]] = [f[j], f[i]]; }
+    const c = local(f);
+    if (c < bestC - 1e-9){ bestC = c; bestF = f.slice(); }
+  }
+  return build(bestF);
+}
+
+/* ---------- Berechnung ---------- */
+let calcBusy = false;
+async function calculate(){
+  if (calcBusy) return;
+  clearMsg();
+  if (!S.stops.length){ err('Bitte zuerst Adressen hinzufügen.'); return; }
+  calcBusy = true; $('btnCalc').disabled = true; $('btnCalc').textContent = 'Berechne …';
+  try{
+    const prov = currentProvider();
+    info('Adressen werden gesucht …');
+    S.startCoord = await geocodeOrThrow($('start').value, 'Start');
+    const mode = $('endMode').value;
+    S.endCoord = mode === 'start' ? S.startCoord : mode === 'other' ? await geocodeOrThrow($('end').value, 'Ziel') : null;
+    while (geoRunning) await sleep(200);
+    await geocodeAll();
+    const bad = S.stops.filter(s => s.status !== 'ok');
+    if (bad.length) throw new Error(bad.length + ' Adresse(n) nicht gefunden. Bitte in der Liste korrigieren, danach erneut berechnen.');
+
+    const n = S.stops.length, hasEnd = !!S.endCoord;
+    const pts = [S.startCoord, ...S.stops, ...(hasEnd ? [S.endCoord] : [])];
+
+    info('Entfernungen werden abgefragt …');
+    const m = await getMatrix(pts, prov);
+
+    let order;
+    if ($('optimize').checked){
+      info('Reihenfolge wird optimiert …');
+      await sleep(30);
+      const locked = new Map();
+      S.stops.forEach((s, p) => { if (s.locked) locked.set(p, p + 1); });
+      order = optimizeOrder(m.dur, n, hasEnd, locked);
+    } else {
+      order = S.stops.map((s, i) => i + 1);
+    }
+    const newStops = order.map(i => S.stops[i-1]);
+    const routePts = [S.startCoord, ...newStops, ...(hasEnd ? [S.endCoord] : [])];
+
+    info('Strecke wird berechnet …');
+    const route = await getRoute(routePts, prov);
+
+    S.stops = newStops; S.route = route;
+    renderList(); drawMap(true);
+    showResult(route, routePts, hasEnd);
+    clearMsg();
+  }catch(e){
+    err(e.message || String(e));
+  }finally{
+    calcBusy = false; $('btnCalc').disabled = false; $('btnCalc').textContent = 'Route berechnen';
+  }
+}
+$('btnCalc').addEventListener('click', calculate);
+
+/* ---------- Ergebnis anzeigen ---------- */
+function showResult(route, pts, hasEnd){
+  const n = S.stops.length;
+  const totalDist = route.legs.reduce((a, l) => a + l.dist, 0);
+  const totalDur = route.legs.reduce((a, l) => a + l.dur, 0);
+  const svc = Math.max(0, parseFloat($('svc').value) || 0);
+  const dep = ($('dep').value || '07:00').split(':'); let clock = (+dep[0]) * 60 + (+dep[1]);
+  const startClock = clock;
+  const label = k => k === 0 ? 'Start' : (k <= n ? k + '. ' + shorten(S.stops[k-1].text, 34) : 'Ziel');
+
+  let rows = '', cum = 0;
+  route.legs.forEach((l, i) => {
+    clock += l.dur / 60;
+    const arrive = fmtClock(clock);
+    const to = i + 1;
+    rows += '<tr><td>' + esc(label(i)) + '<br><span class="hint">nach ' + esc(label(to)) + '</span></td>'
+          + '<td class="r">' + esc(fmtKm(l.dist)) + '</td><td class="r">' + esc(fmtDur(l.dur)) + '</td><td class="r">' + esc(arrive) + '</td></tr>';
+    if (to <= n) { clock += svc; cum += svc; }
+  });
+  const totalWithSvc = totalDur + svc * 60 * n;
+
+  const links = gmapsLinks(pts);
+  const linkHtml = links.map((u, i) => '<a href="' + esc(u) + '" target="_blank" rel="noopener">In Google Maps öffnen' + (links.length > 1 ? ' (Teil ' + (i+1) + ' von ' + links.length + ')' : '') + '</a>').join('');
+
+  $('sumBar').textContent = fmtKm(totalDist) + ', ' + fmtDur(totalWithSvc);
+  $('resultSec').hidden = false;
+  $('result').innerHTML =
+    '<div class="sum">' +
+      '<div><div class="big">' + esc(fmtKm(totalDist)) + '</div><div class="lbl">Gesamtstrecke</div></div>' +
+      '<div><div class="big">' + esc(fmtDur(totalDur)) + '</div><div class="lbl">Fahrzeit</div></div>' +
+      (svc > 0 ? '<div><div class="big">' + esc(fmtDur(totalWithSvc)) + '</div><div class="lbl">inkl. Standzeiten</div></div>' : '') +
+    '</div>' +
+    '<table class="legs"><thead><tr><th>Etappe</th><th class="r">Strecke</th><th class="r">Fahrzeit</th><th class="r">Ankunft</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<p class="hint">Abfahrt ' + esc(fmtClock(startClock)) + (parseFloat($('vmax').value) > 0 ? ', Tempo begrenzt auf ' + parseFloat($('vmax').value) + ' km/h' : ', Tempo laut Kartendaten') + (hasEnd ? '' : ', Tour ohne festes Ziel') + '.</p>' +
+    '<div class="btnrow"><button type="button" id="btnCopy">Reihenfolge kopieren (für Excel)</button></div>' +
+    '<div class="links">' + linkHtml + '</div>';
+  $('btnCopy').addEventListener('click', () => copyOrder(route));
+  $('resultSec').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function copyOrder(route){
+  const lines = ['Nr\tAdresse\tStrecke zum Stopp (km)\tFahrzeit zum Stopp (Min)'];
+  S.stops.forEach((s, i) => {
+    const l = route.legs[i];
+    lines.push((i+1) + '\t' + s.text + '\t' + (l.dist/1000).toFixed(1).replace('.', ',') + '\t' + Math.round(l.dur/60));
+  });
+  const text = lines.join('\n');
+  const done = () => info('Reihenfolge kopiert. In Excel mit Strg+V einfügen.');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+  else fallback();
+  function fallback(){
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); done(); }catch(e){ err('Kopieren nicht möglich.'); }
+    ta.remove();
+  }
+}
+function gmapsLinks(pts){
+  const links = []; let i = 0; const last = pts.length - 1;
+  const f = p => p.lat + ',' + p.lon;
+  while (i < last){
+    const j = Math.min(i + 10, last);
+    const seg = pts.slice(i, j + 1);
+    const wps = seg.slice(1, -1).map(f).join('%7C');
+    links.push('https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=' + f(seg[0]) + '&destination=' + f(seg[seg.length-1]) + (wps ? '&waypoints=' + wps : ''));
+    i = j;
+  }
+  return links;
+}
+
+/* ---------- Breite von Liste und Karte ---------- */
+(function(){
+  const split = $('split'); let dragging = false;
+  const setW = w => {
+    w = Math.min(Math.max(w, 380), Math.round(window.innerWidth * 0.8));
+    document.documentElement.style.setProperty('--pw', w + 'px');
+    store.set('tp_pw', w); map.invalidateSize();
+  };
+  const saved = store.get('tp_pw', null); if (saved) setW(saved);
+  split.addEventListener('pointerdown', e => { dragging = true; split.setPointerCapture(e.pointerId); e.preventDefault(); });
+  split.addEventListener('pointermove', e => { if (dragging) setW(e.clientX); });
+  split.addEventListener('pointerup', () => { dragging = false; });
+  split.addEventListener('keydown', e => {
+    const cur = $('map').previousElementSibling.previousElementSibling.getBoundingClientRect().width;
+    if (e.key === 'ArrowLeft'){ setW(cur - 20); e.preventDefault(); }
+    if (e.key === 'ArrowRight'){ setW(cur + 20); e.preventDefault(); }
+  });
+  if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize()).observe($('map'));
+  window.addEventListener('resize', () => map.invalidateSize());
+})();
+
+/* ---------- Start ---------- */
+renderList();
+// Startadresse schon beim Laden suchen, damit sie auf der Karte erscheint
+(async () => {
+  try{
+    const g = await geocode($('start').value.trim());
+    if (g){ S.startCoord = g; drawMap(false); map.setView([g.lat, g.lon], 11); }
+  }catch(e){}
+})();
+})();
+</script>
+</body>
+</html>
