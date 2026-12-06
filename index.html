@@ -153,7 +153,16 @@ tr.hl td{background:var(--pin-soft)}
 .extra{grid-column:3 / 6;grid-row:3}
 .res b.wt{color:#9a6500}
 .res b.late{color:var(--err)}
+
+.addrbox{grid-column:3 / 5;grid-row:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.addrbox input.addr{width:100%}
+.tourtitle{font-weight:700;font-size:13px;margin:6px 0 0;padding:4px 8px;background:#f3f6f9;border-radius:6px}
+.nm{font-size:11px;line-height:1.2;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:2px}
+.dot.approx{background:var(--pin)}
+.extra label.nmf{grid-column:1 / -1}
 @media (min-width:1360px){
+  .addrbox{grid-column:3}
+  .addrbox input.addr{font-size:12.5px;padding:3px 6px}
   .cols{grid-template-columns:minmax(560px,.54fr) minmax(0,1fr)}
   .stop{gap:0 6px;padding:2px 0}
   .num{width:22px;height:22px;font-size:11px}
@@ -278,9 +287,10 @@ tr.hl td{background:var(--pin-soft)}
         <textarea id="paste" rows="2" placeholder="Excel-Zeilen kopieren und hier einfügen, jede Zeile wird ein Stopp"></textarea>
         <div class="btnrow" style="align-items:flex-end">
           <label style="flex:1;min-width:150px">Spalten
-            <select id="cols" style="display:block;width:100%;margin-top:2px;font-weight:400">
-              <option value="all">Alle Spalten</option>
-              <option value="skip1">Erste Spalte überspringen (z. B. Name)</option>
+            <select id="colmode" style="display:block;width:100%;margin-top:2px;font-weight:400">
+              <option value="auto">Name erkennen, nur Adresse suchen (empfohlen)</option>
+              <option value="skip1">Erste Spalte ist der Name</option>
+              <option value="all">Alle Spalten als Adresse</option>
             </select>
           </label>
           <button id="btnClip" type="button">Zwischenablage</button>
@@ -288,6 +298,7 @@ tr.hl td{background:var(--pin-soft)}
         </div>
       </details>
       <div id="resultSec"><div id="result"></div></div>
+      <div id="tourTitle" class="tourtitle" hidden></div>
       <div class="listhead">
         <h2>Stopps <span id="count" class="hint" style="font-weight:400"></span></h2>
         <button id="btnClear" type="button">Liste leeren</button>
@@ -309,7 +320,7 @@ tr.hl td{background:var(--pin-soft)}
     </section>
   </main>
   <dialog id="detailDlg">
-    <div class="dhead"><h2>Details zur Tour</h2><button type="button" id="dClose">Schließen</button></div>
+    <div class="dhead"><h2 id="dTitle">Details zur Tour</h2><button type="button" id="dClose">Schließen</button></div>
     <div id="detailBody"></div>
   </dialog>
   <div class="foot">Karte © Esri, HERE, Garmin, OpenStreetMap-Mitwirkende. Routing: OSRM bzw. OpenRouteService.</div>
@@ -336,14 +347,15 @@ const fmtClock = min => { const d = Math.floor(min/1440); const m = ((Math.round
 const tmin = t => { const p = String(t).split(':'); return (+p[0]) * 60 + (+p[1]); };
 const shorten = (s, n) => s.length > n ? s.slice(0, n-1) + '…' : s;
 
+function setTourName(t){ S.tourName = t || ''; const el = $('tourTitle'); el.textContent = S.tourName; el.hidden = !S.tourName; }
 const MAX_STOPS = 25;
 const DEFAULT_START = 'Moorweg 14, Bocholt, Deutschland';
 
 /* ---------- Zustand ---------- */
-const S = { stops: [], nextId: 1, startCoord: null, endCoord: null, route: null, ordered: false };
+const S = { tourName: '', stops: [], nextId: 1, startCoord: null, endCoord: null, route: null, ordered: false };
 
 /* ---------- Einstellungen speichern ---------- */
-const PERSIST = ['vehicle','vmax','dep','svc','hgvH','hgvW','service','orskey','country','cols','endMode','end'];
+const PERSIST = ['vehicle','vmax','dep','svc','hgvH','hgvW','service','orskey','country','colmode','endMode','end'];
 PERSIST.forEach(id => {
   const el = $(id), v = store.get('tp_' + id, null);
   if (v !== null) el.value = v;
@@ -401,8 +413,8 @@ function drawMap(fit){
   }
   S.stops.forEach((s, i) => {
     if (s.status !== 'ok') return;
-    L.marker([s.lat, s.lon], { icon: pinIcon(String(i+1), s.locked ? 'lock' : ''), title: s.text })
-      .addTo(layer).bindPopup('<b>' + (i+1) + '.</b> ' + esc(s.text));
+    L.marker([s.lat, s.lon], { icon: pinIcon(String(i+1), s.locked ? 'lock' : ''), title: (s.name ? s.name + ', ' : '') + s.text })
+      .addTo(layer).bindPopup('<b>' + (i+1) + '.</b> ' + esc((s.name ? s.name + ', ' : '') + s.text));
     pts.push([s.lat, s.lon]);
   });
   const sameEnd = S.endCoord && S.startCoord && S.endCoord.lat === S.startCoord.lat && S.endCoord.lon === S.startCoord.lon;
@@ -416,7 +428,11 @@ function drawMap(fit){
 /* ---------- Geocoding ---------- */
 const geoCache = store.get('tp_geo', {});
 let lastGeoCall = 0;
+function normalizeQuery(q){
+  return q.replace(/\bstr\.(?=\s|,|$)/gi, 'Straße').replace(/([A-Za-zÄÖÜäöüß-])str\.(?=\s|,|$)/gi, (m, a) => a + (a === '-' ? 'Straße' : 'straße')).replace(/\s+/g, ' ').trim();
+}
 async function geocode(q){
+  q = normalizeQuery(q);
   const country = $('country').value;
   const key = country + '|' + q.toLowerCase().trim();
   if (geoCache[key]) return geoCache[key];
@@ -459,45 +475,160 @@ async function geocodeOrThrow(q, what){
   if (!g) throw new Error(what + ': Adresse „' + q + '“ wurde nicht gefunden.');
   return g;
 }
+async function geocodeStop(s){
+  s.approx = false;
+  let g = await geocode(s.text);
+  if (g) return g;
+  // steckt noch ein Name im Text? Dann nur die Adresse suchen
+  const alt = parseCells(s.text.split(/\s*,\s*/), 'auto');
+  if (alt && alt.addr && alt.addr !== s.text){
+    g = await geocode(alt.addr);
+    if (g){ if (!s.name && alt.name) s.name = alt.name; s.text = alt.addr; s.changed = true; return g; }
+  }
+  // letzte Möglichkeit: nur PLZ und Ort (ungenau)
+  const m = ((alt && alt.addr) || s.text).match(/(\d{5})\s+([^,]+)/);
+  if (m){ g = await geocode(m[1] + ' ' + m[2].trim()); if (g){ s.approx = true; return g; } }
+  return null;
+}
 let geoRunning = false;
 async function geocodeAll(){
   if (geoRunning) return;
-  geoRunning = true;
+  geoRunning = true; let redo = false;
   try{
     for(;;){
       const s = S.stops.find(x => x.status === 'new');
       if (!s) break;
       s.status = 'busy'; updateChip(s);
       try{
-        const g = await geocode(s.text);
+        const g = await geocodeStop(s);
         if (g){ s.lat = g.lat; s.lon = g.lon; s.label = g.label; s.status = 'ok'; }
         else { s.status = 'err'; s.label = 'Adresse nicht gefunden – bitte ändern.'; }
       }catch(e){ s.status = 'err'; s.label = e.message; }
+      if (s.changed){ s.changed = false; redo = true; }
       updateChip(s);
       drawMap(S.stops.filter(x => x.status === 'ok').length <= 1);
     }
   } finally { geoRunning = false; }
-  const total = S.stops.length, ok = S.stops.filter(x => x.status === 'ok').length;
+  if (redo) renderList();
+  const total = S.stops.length, ok = S.stops.filter(x => x.status === 'ok').length, approx = S.stops.filter(x => x.status === 'ok' && x.approx).length;
   if (total && !$('btnCalc').disabled) {
-    if (ok === total) info(ok + ' Adressen gefunden.');
+    if (ok === total) info(ok + ' Adressen gefunden' + (approx ? ', davon ' + approx + ' nur ungefähr (gelber Punkt: nur PLZ und Ort).' : '.'));
     else err((total - ok) + ' Adresse(n) nicht gefunden. Bitte in der Liste korrigieren.');
   }
   drawMap(true);
 }
 
 /* ---------- Import aus Excel ---------- */
-function parsePaste(text, skipFirst){
-  return text.split(/\r?\n/).map(line => {
-    let cells = line.split('\t').map(c => c.trim().replace(/^"+|"+$/g, '').trim());
-    if (skipFirst && cells.length > 1) cells = cells.slice(1);
-    cells = cells.filter(Boolean);
-    let out = '';
-    cells.forEach((c, i) => {
-      if (i === 0) out = c;
-      else out += (/^\d{5}$/.test(cells[i-1]) ? ' ' : ', ') + c;
-    });
-    return out;
-  }).filter(l => l.length > 2);
+const COUNTRY_RE = /^(DE|D|Deutschland|Germany|NL|Niederlande|Netherlands|BE|Belgien|LU|Luxemburg|FR|Frankreich|AT|Österreich|CH|Schweiz|DK|Dänemark|PL|Polen|CZ|Tschechien)$/i;
+const PLZ_RE = /^(?:[A-Z]{1,2}\s?-\s?)?(\d{5})(?:\s+(\S.*))?$/;
+const STREET_END = /\d+\s*[a-zA-Z]?(?:\s*[-–\/]\s*\d+\s*[a-zA-Z]?)?$/;
+const STREET_WORD = /(str\.|(?:straße|strasse|weg|allee|platz|gasse|ring|damm|ufer|chaussee|steig|pfad|markt|zeile)\b)/i;
+const joinCells = arr => arr.reduce((out, c, i) => i ? out + (/^\d{5}$/.test(arr[i-1]) ? ' ' : ', ') + c : c, '');
+
+// Zerlegt eine Zeile in Name (nur Info) und Adresse (Straße, PLZ, Ort, Land)
+function parseCells(cells, mode){
+  cells = cells.map(c => c.replace(/^"+|"+$/g, '').trim()).filter(Boolean);
+  if (!cells.length) return null;
+  if (mode === 'all') return { name: '', addr: joinCells(cells), ok: true };
+  if (mode === 'skip1') return cells.length > 1 ? { name: cells[0].replace(/"/g, ''), addr: joinCells(cells.slice(1)), ok: true } : { name: '', addr: cells[0], ok: true };
+
+  const used = new Set(); let country = '', plz = '', ort = '', street = '';
+  if (cells.length > 1) cells.forEach((c, i) => { if (COUNTRY_RE.test(c)) { country = c; used.add(i); } });
+  const pi = cells.findIndex((c, i) => !used.has(i) && PLZ_RE.test(c));
+  if (pi >= 0){
+    const m = cells[pi].match(PLZ_RE); plz = m[1]; used.add(pi);
+    if (m[2]) ort = m[2];
+    else {
+      const nx = cells[pi + 1];
+      if (nx && !used.has(pi + 1) && !/\d/.test(nx) && !STREET_WORD.test(nx) && !COUNTRY_RE.test(nx)){ ort = nx; used.add(pi + 1); }
+    }
+  } else {
+    // PLZ steckt in derselben Zelle wie die Straße: "Hauptstr. 5 12345 Ort"
+    for (let i = 0; i < cells.length; i++){
+      const m = cells[i].match(/^(.*?)[\s,]+(\d{5})\s+([A-Za-zÄÖÜäöüß].*)$/);
+      if (m && STREET_END.test(m[1])){ street = m[1]; plz = m[2]; ort = m[3]; used.add(i); break; }
+    }
+  }
+  if (!street){
+    const free = cells.map((c, i) => i).filter(i => !used.has(i));
+    let cand = free.filter(i => STREET_END.test(cells[i]));
+    if (cand.length > 1){ const w = cand.filter(i => STREET_WORD.test(cells[i])); if (w.length) cand = w; }
+    let si = cand.length ? cand[cand.length - 1] : free.find(i => STREET_WORD.test(cells[i]));
+    if (si !== undefined){
+      street = cells[si]; used.add(si);
+      if (!plz){ const nx = cells[si + 1]; if (nx && !used.has(si + 1) && !/\d/.test(nx) && !COUNTRY_RE.test(nx)){ ort = nx; used.add(si + 1); } }
+    }
+  }
+  const name = cells.filter((c, i) => !used.has(i)).join(', ').replace(/"/g, '').trim();
+  let addr = street ? street + (plz ? ', ' + plz + (ort ? ' ' + ort : '') : (ort ? ', ' + ort : '')) : (plz ? plz + (ort ? ' ' + ort : '') : '');
+  if (!addr) return { name: '', addr: joinCells(cells), ok: false };
+  if (country) addr += ', ' + (/^(DE|D)$/i.test(country) ? 'Deutschland' : country);
+  return { name, addr, ok: !!(street || plz) };
+}
+const NOT_LETTER = '(?![A-Za-zÄÖÜäöüß])';
+const HDR = {
+  name: new RegExp('^(name|firma|kunde|empf[aä]e?nger|bezeichnung)' + NOT_LETTER, 'i'),
+  plz: new RegExp('^(plz|postleitzahl)' + NOT_LETTER, 'i'),
+  ort: new RegExp('^(ort|stadt)' + NOT_LETTER, 'i'),
+  street: new RegExp('^(stra(ß|ss)e|str\\.?|adresse|anschrift)' + NOT_LETTER, 'i'),
+  country: new RegExp('^(land|country)' + NOT_LETTER, 'i'),
+  info: new RegExp('^(infos?|bemerkung(en)?|hinweis(e)?|anmerkung(en)?|besonderheit(en)?|kommentar|notiz|zeitfenster|lieferzeit|anlieferung)' + NOT_LETTER, 'i')
+};
+function detectHeader(cells){
+  const idx = {}; let hits = 0;
+  cells.forEach((c, i) => { for (const k in HDR) if (idx[k] === undefined && HDR[k].test(c.trim())){ idx[k] = i; hits++; break; } });
+  return (hits >= 2 && (idx.plz !== undefined || idx.street !== undefined)) ? idx : null;
+}
+// Zeitfenster aus Freitext: "09:30-11:00 Uhr", "ab 8:00", "bis 12 Uhr"
+function parseWindow(t){
+  const T = (h, m) => String(h).padStart(2, '0') + ':' + (m || '00');
+  const ok = (h, m) => +h <= 23 && (m === undefined || m === '' || +m <= 59);
+  let m = t.match(/(\d{1,2})[:.](\d{2})\s*(?:-|–|bis)\s*(\d{1,2})(?:[:.](\d{2}))?/i);
+  if (m && ok(m[1], m[2]) && ok(m[3], m[4])) return { from: T(m[1], m[2]), to: T(m[3], m[4]) };
+  m = t.match(/\b(\d{1,2})\s*(?:-|–|bis)\s*(\d{1,2})\s*Uhr/i);
+  if (m && ok(m[1]) && ok(m[2])) return { from: T(m[1]), to: T(m[2]) };
+  const w = { from: '', to: '' };
+  m = t.match(/\bab\s+(\d{1,2})(?:[:.](\d{2})|\s*Uhr)/i);
+  if (m && ok(m[1], m[2])) w.from = T(m[1], m[2]);
+  m = t.match(/\b(?:bis|vor|spätestens)\s+(\d{1,2})(?:[:.](\d{2})|\s*Uhr)/i);
+  if (m && ok(m[1], m[2])) w.to = T(m[1], m[2]);
+  return w;
+}
+function rowFromHeader(cells, idx){
+  const g = k => idx[k] !== undefined ? (cells[idx[k]] || '').replace(/^"+|"+$/g, '').trim() : '';
+  const street = g('street'); let plz = g('plz'); const ort = g('ort'); const land = g('country');
+  if (!street && !plz && !ort) return null;
+  if (/^\d{4}$/.test(plz) && (!land || /^(DE|D|Deutschland)$/i.test(land))) plz = '0' + plz;
+  const addr = [street, (plz + ' ' + ort).trim(), land ? (/^(DE|D)$/i.test(land) ? 'Deutschland' : land) : ''].filter(Boolean).join(', ');
+  const note = [g('info'), ...(idx.extra || []).map(j => (cells[j] || '').replace(/^"+|"+$/g, '').trim())].filter(Boolean).join(' | '), w = parseWindow(note);
+  return { name: g('name').replace(/"/g, ''), addr, note, from: w.from, to: w.to, ok: true };
+}
+function parsePaste(text, mode){
+  const rows = text.split(/\r?\n/).map(l => l.split('\t').map(c => c.replace(/^"+|"+$/g, '').trim())).filter(r => r.some(Boolean));
+  let title = '', items = [];
+  const joinRows = rs => rs.map(r => r.filter(Boolean).join(' – ')).filter(Boolean).join(' | ');
+  if (mode === 'auto'){
+    const hi = rows.findIndex(r => detectHeader(r));
+    if (hi >= 0){
+      const idx = detectHeader(rows[hi]), hdr = rows[hi], body = rows.slice(hi + 1);
+      // Spalten ohne Überschrift (z. B. rechts neben "Abholer") enthalten meist Infos zur Anlieferung
+      const mapped = new Set(Object.values(idx)), width = Math.max(hdr.length, ...body.map(r => r.length));
+      idx.extra = [];
+      for (let j = 0; j < width; j++) if (!mapped.has(j) && !(hdr[j] || '').trim()) idx.extra.push(j);
+      body.forEach(r => { const it = rowFromHeader(r, idx); if (it) items.push(it); });
+      return { title: joinRows(rows.slice(0, hi)), items };
+    }
+  }
+  const parsed = rows.map(r => {
+    let cells = r;
+    if (cells.length === 1 && cells[0].includes(',')) cells = cells[0].split(/\s*,\s*/);
+    return parseCells(cells, mode);
+  }).filter(Boolean);
+  if (mode === 'auto'){
+    const first = parsed.findIndex(x => x.ok);
+    if (first > 0){ title = joinRows(rows.slice(0, first)); items = parsed.slice(first); } else items = parsed;
+  } else items = parsed;
+  return { title, items: items.filter(x => x.addr.length > 2) };
 }
 function addStops(lines){
   const room = MAX_STOPS - S.stops.length;
@@ -505,15 +636,15 @@ function addStops(lines){
     err('Maximal ' + MAX_STOPS + ' Stopps möglich. ' + (lines.length - room) + ' Zeile(n) wurden nicht übernommen.');
     lines = lines.slice(0, Math.max(room, 0));
   }
-  lines.forEach(t => S.stops.push({ id: S.nextId++, text: t, status: 'new', locked: false }));
+  lines.forEach(t => S.stops.push({ id: S.nextId++, text: t.addr, name: t.name, note: t.note || '', from: t.from || '', to: t.to || '', open: false, status: 'new', locked: false }));
   invalidate(); renderList();
   info(lines.length + ' Zeile(n) übernommen, insgesamt ' + S.stops.length + ' Stopps. Adressen werden gesucht …');
   geocodeAll();
 }
 $('btnAdd').addEventListener('click', () => {
-  const lines = parsePaste($('paste').value, $('cols').value === 'skip1');
+  const parsedPaste = parsePaste($('paste').value, $('colmode').value), lines = parsedPaste.items;
   if (!lines.length){ err('Keine Adressen zum Hinzufügen gefunden.'); return; }
-  clearMsg(); addStops(lines); $('paste').value = ''; $('pasteBox').open = false;
+  clearMsg(); if (parsedPaste.title) setTourName(parsedPaste.title); addStops(lines); $('paste').value = ''; $('pasteBox').open = false;
 });
 $('btnClip').addEventListener('click', async () => {
   try{
@@ -523,15 +654,16 @@ $('btnClip').addEventListener('click', async () => {
     err('Zugriff auf die Zwischenablage nicht erlaubt. Bitte direkt in das Feld einfügen (Strg+V).');
   }
 });
-$('btnClear').addEventListener('click', () => { S.stops = []; S.route = null; invalidate(); renderList(); drawMap(false); clearMsg(); $('qrBox').innerHTML = ''; $('sumBar').textContent = ''; $('result').innerHTML = '<p class="hint">Nach „Route berechnen“ erscheinen hier Strecke, Fahrzeit und Ankunftszeiten.</p>'; });
+$('btnClear').addEventListener('click', () => { setTourName(''); S.stops = []; S.route = null; invalidate(); renderList(); drawMap(false); clearMsg(); $('qrBox').innerHTML = ''; $('sumBar').textContent = ''; $('result').innerHTML = '<p class="hint">Nach „Route berechnen“ erscheinen hier Strecke, Fahrzeit und Ankunftszeiten.</p>'; });
 
 /* ---------- Liste ---------- */
 const ICON_TOP = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 2.5h10M8 14V5.5M4.5 9L8 5.5 11.5 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function updateChip(s){
   const el = document.querySelector('[data-chip="' + s.id + '"]');
   if (!el) return;
-  const t = { new:'wartet', busy:'sucht …', ok:'gefunden', err:'nicht gefunden' }[s.status];
-  el.className = 'dot ' + s.status; el.title = t + (s.label ? ': ' + s.label : ''); el.setAttribute('aria-label', t);
+  const approx = s.status === 'ok' && s.approx;
+  const t = approx ? 'nur PLZ und Ort gefunden (ungenau)' : { new:'wartet', busy:'sucht …', ok:'gefunden', err:'nicht gefunden' }[s.status];
+  el.className = 'dot ' + (approx ? 'approx' : s.status); el.title = t + (s.label ? ': ' + s.label : ''); el.setAttribute('aria-label', t);
   const li = el.closest('li'); if (li) li.dataset.state = s.status;
 }
 function resHtml(s){
@@ -553,7 +685,7 @@ function renderList(){
     li.innerHTML =
       '<span class="grip" draggable="true" title="Ziehen zum Verschieben">⋮⋮</span>' +
       '<span class="num">' + (i+1) + '</span>' +
-      '<input class="addr" type="text" aria-label="Adresse Stopp ' + (i+1) + '">' + resHtml(s) +
+      '<div class="addrbox">' + ((s.name || s.note) ? '<div class="nm" title="' + esc([s.name, s.note].filter(Boolean).join(' – ')) + '">' + esc([s.name, s.note].filter(Boolean).join(' – ')) + '</div>' : '') + '<input class="addr" type="text" aria-label="Adresse Stopp ' + (i+1) + '"></div>' + resHtml(s) +
       '<div class="acts">' +
         '<span class="dot" data-chip="' + s.id + '" role="img"></span>' +
         '<button type="button" data-act="top" title="An den Anfang setzen und fixieren" aria-label="An den Anfang setzen und fixieren">' + ICON_TOP + '</button>' +
@@ -567,9 +699,10 @@ function renderList(){
         '<label>Ankunft ab<input type="time" data-f="from"></label>' +
         '<label>bis<input type="time" data-f="to"></label>' +
         '<label>Besonderheiten<input type="text" data-f="note" placeholder="z. B. Rampe, vorher anrufen"></label>' +
+        '<label class="nmf">Name / Info<input type="text" data-f="name" placeholder="z. B. Firmenname"></label>' +
       '</div>';
     li.querySelector('input').value = s.text; li.querySelector('input').title = s.text;
-    ['from','to','note'].forEach(f => { li.querySelector('[data-f="' + f + '"]').value = s[f] || ''; });
+    ['from','to','note','name'].forEach(f => { li.querySelector('[data-f="' + f + '"]').value = s[f] || ''; });
     ol.appendChild(li);
     updateChip(s);
   });
@@ -578,7 +711,9 @@ $('list').addEventListener('change', e => {
   const f = e.target.dataset.f;
   if (f){
     const st = S.stops.find(x => x.id == e.target.closest('li').dataset.id);
-    st[f] = e.target.value.trim(); invalidate();
+    st[f] = e.target.value.trim();
+    if (f === 'name' || f === 'note'){ renderList(); return; }
+    invalidate();
     const mb = e.target.closest('li').querySelector('[data-act="more"]');
     if (mb) mb.classList.toggle('has', !!(st.from || st.to || st.note));
     return;
@@ -866,7 +1001,7 @@ function showResult(route, pts, hasEnd){
   const svc = Math.max(0, parseFloat($('svc').value) || 0);
   const dep = ($('dep').value || '07:00').split(':'); let clock = (+dep[0]) * 60 + (+dep[1]);
   const startClock = clock;
-  const label = k => k === 0 ? 'Start' : (k <= n ? k + '. ' + shorten(S.stops[k-1].text, 34) : 'Ziel');
+  const label = k => k === 0 ? 'Start' : (k <= n ? k + '. ' + shorten(S.stops[k-1].name || S.stops[k-1].text, 34) : 'Ziel');
 
   let rows = '', waitTotal = 0, late = 0; S.sched = [];
   S.stops.forEach(x => { x.res = null; });
@@ -894,6 +1029,7 @@ function showResult(route, pts, hasEnd){
 
   $('sumBar').textContent = fmtKm(totalDist) + ', ' + fmtDur(totalWithSvc);
   $('resultSec').hidden = false;
+  $('dTitle').textContent = 'Details' + (S.tourName ? ': ' + S.tourName : '');
   $('detailBody').innerHTML =
     '<div class="sum">' +
       '<div><div class="big">' + esc(fmtKm(totalDist)) + '</div><div class="lbl">Gesamtstrecke</div></div>' +
@@ -929,12 +1065,13 @@ function showResult(route, pts, hasEnd){
 }
 function copyOrder(route){
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim();
-  const lines = ['Nr\tAdresse\tAnkunft\tZeitfenster\tBesonderheiten\tStrecke zum Stopp (km)\tFahrzeit zum Stopp (Min)'];
+  const lines = ['Nr\tName\tAdresse\tAnkunft\tZeitfenster\tBesonderheiten\tStrecke zum Stopp (km)\tFahrzeit zum Stopp (Min)'];
   S.stops.forEach((s, i) => {
     const l = route.legs[i];
     const win = s.from || s.to ? (s.from || '') + '-' + (s.to || '') : '';
-    lines.push((i+1) + '\t' + clean(s.text) + '\t' + (S.sched && S.sched[i] ? S.sched[i] : '') + '\t' + win + '\t' + clean(s.note) + '\t' + (l.dist/1000).toFixed(1).replace('.', ',') + '\t' + Math.round(l.dur/60));
+    lines.push((i+1) + '\t' + clean(s.name) + '\t' + clean(s.text) + '\t' + (S.sched && S.sched[i] ? S.sched[i] : '') + '\t' + win + '\t' + clean(s.note) + '\t' + (l.dist/1000).toFixed(1).replace('.', ',') + '\t' + Math.round(l.dur/60));
   });
+  if (S.tourName) lines.unshift(S.tourName);
   const text = lines.join('\n');
   const done = () => info('Reihenfolge kopiert. In Excel mit Strg+V einfügen.');
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
@@ -963,8 +1100,8 @@ const HIST_KEY = 'tp_hist';
 const histGet = () => store.get(HIST_KEY, []);
 function histSave(km, durSec){
   const entry = {
-    ts: Date.now(), start: $('start').value.trim(), endMode: $('endMode').value, end: $('end').value.trim(), km, dur: durSec,
-    stops: S.stops.map(x => ({ text: x.text, lat: x.lat, lon: x.lon, locked: !!x.locked, from: x.from || '', to: x.to || '', note: x.note || '' }))
+    ts: Date.now(), tour: S.tourName || '', start: $('start').value.trim(), endMode: $('endMode').value, end: $('end').value.trim(), km, dur: durSec,
+    stops: S.stops.map(x => ({ text: x.text, name: x.name || '', lat: x.lat, lon: x.lon, locked: !!x.locked, from: x.from || '', to: x.to || '', note: x.note || '' }))
   };
   const sig = e => e.start + '|' + e.stops.map(x => x.text).join('|');
   let h = histGet().filter(e => sig(e) !== sig(entry));
@@ -978,7 +1115,7 @@ function renderHist(){
   h.forEach((e, i) => {
     const li = document.createElement('li');
     const when = new Date(e.ts).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-    li.innerHTML = '<div><div class="t">' + esc(when) + '</div><div class="hint" style="margin:0">' + e.stops.length + ' Stopps, ' + esc(fmtKm(e.km)) + ', ' + esc(fmtDur(e.dur)) + '<br>' + esc(shorten(e.stops.map(x => x.text.split(',')[0]).join(', '), 70)) + '</div></div>'
+    li.innerHTML = '<div><div class="t">' + esc(e.tour ? shorten(e.tour, 48) : when) + '</div><div class="hint" style="margin:0">' + (e.tour ? esc(when) + ', ' : '') + e.stops.length + ' Stopps, ' + esc(fmtKm(e.km)) + ', ' + esc(fmtDur(e.dur)) + '<br>' + esc(shorten(e.stops.map(x => x.text.split(',')[0]).join(', '), 70)) + '</div></div>'
       + '<div class="acts"><button type="button" data-h="load" data-i="' + i + '">Laden</button><button type="button" data-h="del" data-i="' + i + '" aria-label="Tour löschen">✕</button></div>';
     ul.appendChild(li);
   });
@@ -989,7 +1126,8 @@ $('histList').addEventListener('click', e => {
   if (b.dataset.h === 'del'){ h.splice(i, 1); store.set(HIST_KEY, h); renderHist(); return; }
   $('start').value = t.start; S.startCoord = null;
   $('endMode').value = t.endMode; $('end').value = t.end || ''; S.endCoord = null; syncVisibility(); updateSum();
-  S.stops = t.stops.map(x => ({ id: S.nextId++, text: x.text, lat: x.lat, lon: x.lon, label: 'gespeicherte Position', status: 'ok', locked: x.locked, from: x.from, to: x.to, note: x.note }));
+  setTourName(t.tour || '');
+  S.stops = t.stops.map(x => ({ id: S.nextId++, text: x.text, name: x.name || '', lat: x.lat, lon: x.lon, label: 'gespeicherte Position', status: 'ok', locked: x.locked, from: x.from, to: x.to, note: x.note }));
   S.route = null; $('sumBar').textContent = '';
   $('resultSec').hidden = false;
   $('result').innerHTML = '<div class="stale">Tour geladen. Mit „Route berechnen“ wird die Strecke neu berechnet.</div>';
